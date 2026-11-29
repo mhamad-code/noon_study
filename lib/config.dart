@@ -8,3 +8,9 @@ const List<String> updateUrls = [
   updateUrl,
   'https://cdn.jsdelivr.net/gh/$githubUser/$githubRepo@main/update.json',
 ];
+
+const String chatModel = 'kilo-auto/free';
+const List<String> chatBaseUrls = [
+  'https://api.kilo.ai/api/gateway',
+  'https://ai-gateway.kilo.ai/api/v1',
+];

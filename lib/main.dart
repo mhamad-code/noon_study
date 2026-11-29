@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'alarm_sheet.dart';
+import 'chat_page.dart';
 import 'alarms.dart';
 import 'background.dart';
 import 'data.dart';
@@ -95,6 +96,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
+  void _openChat() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ChatPage(schedule: _schedule)));
+  }
+
   void _openSettings() {
     Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
@@ -139,6 +145,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
             IconBtn(
                 icon: Icons.settings, color: c.purple, onTap: _openSettings),
+            const SizedBox(width: 8),
+            IconBtn(
+                icon: Icons.auto_awesome, color: c.teal, onTap: _openChat),
             const SizedBox(width: 8),
             const BellButton(),
             const SizedBox(width: 8),
