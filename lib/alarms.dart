@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'data.dart';
+import 'settings.dart';
 
 class AlarmStatus {
   final bool notifications, exact;
@@ -17,8 +18,9 @@ class PlannedAlarm {
   final int id;
   final String title, body;
   final tz.TZDateTime when;
-  final bool start;
-  PlannedAlarm(this.id, this.title, this.body, this.when, this.start);
+  final int kind; // 0 بداية، 1 نهاية، 2 تنبيه قبل الدرس
+  PlannedAlarm(this.id, this.title, this.body, this.when, this.kind);
+  bool get start => kind == 0;
 }
 
 class ScheduleOutcome {
@@ -88,26 +90,44 @@ class AlarmService {
     }
   }
 
-  static NotificationDetails _details(bool start) {
+  static NotificationDetails _details(int kind, AppSettings st) {
+    if (kind == 2) {
+      return NotificationDetails(
+        android: AndroidNotificationDetails(
+          'noon_pre_v1',
+          'تنبيه قبل الدرس',
+          channelDescription: 'تنبيه هادئ قبل بداية الدرس',
+          importance: Importance.high,
+          priority: Priority.high,
+          category: AndroidNotificationCategory.reminder,
+          autoCancel: true,
+        ),
+      );
+    }
+    final start = kind == 0;
+    final sound = soundByKey(start ? st.startSound : st.endSound);
+    final seconds =
+        start ? st.ringSeconds : (st.ringSeconds < 30 ? st.ringSeconds : 30);
+    final channelId =
+        'noon_${start ? 'start' : 'end'}_${sound.key}_${st.vibrate ? 'v' : 'q'}_v2';
     return NotificationDetails(
       android: AndroidNotificationDetails(
-        start ? 'noon_start_v1' : 'noon_end_v1',
+        channelId,
         start ? 'بداية الدرس' : 'نهاية الدرس',
         channelDescription: 'منبهات جدول الدراسة',
         importance: Importance.max,
         priority: Priority.max,
         category: AndroidNotificationCategory.alarm,
         audioAttributesUsage: AudioAttributesUsage.alarm,
-        sound: start
-            ? const UriAndroidNotificationSound(
-                'content://settings/system/alarm_alert')
-            : null,
+        sound: UriAndroidNotificationSound(sound.uri),
         playSound: true,
-        enableVibration: true,
-        vibrationPattern: Int64List.fromList([0, 700, 350, 700, 350, 700]),
+        enableVibration: st.vibrate,
+        vibrationPattern: st.vibrate
+            ? Int64List.fromList([0, 700, 350, 700, 350, 700])
+            : null,
         fullScreenIntent: true,
         visibility: NotificationVisibility.public,
-        timeoutAfter: start ? 90000 : 30000,
+        timeoutAfter: seconds * 1000,
         additionalFlags: Int32List.fromList(<int>[4]),
         autoCancel: true,
       ),
@@ -130,33 +150,45 @@ class AlarmService {
   }
 
   /// بيحسب كل منبهات الأسبوع (بدون ما يجدول شي)
-  static List<PlannedAlarm> plan(Schedule s, tz.TZDateTime now) {
+  static List<PlannedAlarm> plan(Schedule s, tz.TZDateTime now,
+      {AppSettings? settings}) {
+    final pre = settings?.preMinutes ?? 0;
     final out = <PlannedAlarm>[];
     for (int d = 0; d < 7; d++) {
       final lessons = s.week[dayKeys[d]] ?? <Lesson>[];
-      for (int i = 0; i < lessons.length; i++) {
+      for (int i = 0; i < lessons.length && i < 40; i++) {
         final l = lessons[i];
         final range = fmtRange(l);
+        final body = l.pages.isEmpty ? range : '${l.pages}  ·  $range';
+
         final a = nextOccurrence(d, l.start, now);
         if (a != null) {
           out.add(PlannedAlarm(
-            d * 100 + i * 2,
-            'حان وقت ${l.subject} 📖',
-            l.pages.isEmpty ? range : '${l.pages}  ·  $range',
-            a,
-            true,
-          ));
+              d * 100 + i * 2, 'حان وقت ${l.subject} 📖', body, a, 0));
         }
         if (l.end.isNotEmpty) {
           final b = nextOccurrence(d, l.end, now);
           if (b != null) {
-            out.add(PlannedAlarm(
-              d * 100 + i * 2 + 1,
-              'انتهى وقت ${l.subject} ✅',
-              'أحسنت! خذ استراحة',
-              b,
-              false,
-            ));
+            out.add(PlannedAlarm(d * 100 + i * 2 + 1,
+                'انتهى وقت ${l.subject} ✅', 'أحسنت! خذ استراحة', b, 1));
+          }
+        }
+        if (pre > 0) {
+          final sm = timeToMinutes(l.start);
+          if (sm >= 0) {
+            var pm = sm - pre;
+            var pd = d;
+            if (pm < 0) {
+              pm += 1440;
+              pd = (d + 6) % 7;
+            }
+            final hh = (pm ~/ 60).toString().padLeft(2, '0');
+            final mm = (pm % 60).toString().padLeft(2, '0');
+            final c = nextOccurrence(pd, '$hh:$mm', now);
+            if (c != null) {
+              out.add(PlannedAlarm(5000 + d * 100 + i,
+                  'بعد $pre دقائق: ${l.subject}', body, c, 2));
+            }
           }
         }
       }
@@ -164,7 +196,7 @@ class AlarmService {
     return out;
   }
 
-  /// بيتأكد إن المنبهات مطابقة للجدول. ما بيعيد الجدولة إلا إذا لزم
+  /// بيتأكد إن المنبهات مطابقة للجدول والإعدادات. ما بيعيد الجدولة إلا إذا لزم
   static Future<ScheduleOutcome> ensureScheduled(Schedule s,
       {bool force = false}) {
     final c = Completer<ScheduleOutcome>();
@@ -181,8 +213,9 @@ class AlarmService {
   }
 
   static Future<ScheduleOutcome> _ensure(Schedule s, bool force) async {
+    final st = await AppSettings.load();
     final now = tz.TZDateTime.now(tz.local);
-    final planned = plan(s, now);
+    final planned = plan(s, now, settings: st);
     final android = _android;
     final notifOn = await android?.areNotificationsEnabled() ?? true;
     final exact = await android?.canScheduleExactNotifications() ?? false;
@@ -191,7 +224,8 @@ class AlarmService {
     if (!notifOn) warns.add('إشعارات التطبيق مغلقة، فعّلها من زر الجرس');
     if (!exact) warns.add('المنبهات الدقيقة غير مفعّلة، ممكن يتأخر المنبه');
 
-    final sig = '${s.signature}|exact=$exact|tz=${tz.local.name}|fmt=12h';
+    final sig =
+        '${s.signature}|exact=$exact|tz=${tz.local.name}|fmt=12h|${st.signature}';
     final prefs = await SharedPreferences.getInstance();
     final pending = await _pendingCount();
 
@@ -216,7 +250,7 @@ class AlarmService {
           a.title,
           a.body,
           a.when,
-          _details(a.start),
+          _details(a.kind, st),
           androidScheduleMode: mode,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
@@ -233,8 +267,8 @@ class AlarmService {
     } else {
       await prefs.remove(_sigKey);
       final missing = planned.length - scheduled;
-      warns.insert(
-          0, 'فشلت جدولة $missing منبه' + (firstErr == null ? '' : ' ($firstErr)'));
+      warns.insert(0,
+          'فشلت جدولة $missing منبه${firstErr == null ? '' : ' ($firstErr)'}');
     }
     final o = ScheduleOutcome(
         planned.length, scheduled, warns.isEmpty ? null : warns.join(' · '));
@@ -245,13 +279,14 @@ class AlarmService {
   /// بيرجع null إذا نجحت الجدولة، أو نص الخطأ
   static Future<String?> test() async {
     try {
+      final st = await AppSettings.load();
       final exact = await _android?.canScheduleExactNotifications() ?? false;
       await _plugin.zonedSchedule(
         _testId,
         'تجربة منبه NOON ⏰',
         'إذا سمعت هالصوت فالمنبه شغّال',
         tz.TZDateTime.now(tz.local).add(const Duration(seconds: 10)),
-        _details(true),
+        _details(0, st),
         androidScheduleMode: exact
             ? AndroidScheduleMode.exactAllowWhileIdle
             : AndroidScheduleMode.inexactAllowWhileIdle,

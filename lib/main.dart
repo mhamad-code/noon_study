@@ -1,18 +1,15 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'data.dart';
-import 'alarms.dart';
 import 'alarm_sheet.dart';
+import 'alarms.dart';
 import 'background.dart';
-
-const kGold = Color(0xFFFFB23E);
-const kPurple = Color(0xFFB892FF);
-const kTeal = Color(0xFF5EEAD4);
-const kBg1 = Color(0xFF1B1230);
-const kBg2 = Color(0xFF221533);
+import 'data.dart';
+import 'settings.dart';
+import 'settings_page.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  appSettings.value = await AppSettings.load();
   await AlarmService.init();
   await setupBackground();
   runApp(const NoonApp());
@@ -22,91 +19,26 @@ class NoonApp extends StatelessWidget {
   const NoonApp({super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        debugShowCheckedModeBanner: false,
-        title: 'NOON',
-        theme: ThemeData(
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: kBg1,
-          colorScheme: const ColorScheme.dark(
-            primary: kGold,
-            secondary: kPurple,
-            tertiary: kTeal,
-          ),
-        ),
-        builder: (c, child) =>
-            Directionality(textDirection: TextDirection.rtl, child: child!),
-        home: const HomePage(),
-      );
-}
-
-class Glass extends StatelessWidget {
-  final Widget child;
-  final EdgeInsets padding;
-  final double radius;
-  const Glass({
-    super.key,
-    required this.child,
-    this.padding = const EdgeInsets.all(16),
-    this.radius = 16,
-  });
-
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.08),
-              borderRadius: BorderRadius.circular(radius),
-              border: Border.all(color: Colors.white.withOpacity(0.18)),
-            ),
-            child: child,
-          ),
-        ),
-      );
-}
-
-class _Glow extends StatelessWidget {
-  final double? top, left, right, bottom;
-  final double size;
-  final Color color;
-  const _Glow({
-    this.top,
-    this.left,
-    this.right,
-    this.bottom,
-    required this.size,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) => Positioned(
-        top: top,
-        left: left,
-        right: right,
-        bottom: bottom,
-        child: IgnorePointer(
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [color.withOpacity(0.35), color.withOpacity(0)],
-              ),
-            ),
-          ),
+  Widget build(BuildContext context) => ValueListenableBuilder<AppSettings>(
+        valueListenable: appSettings,
+        builder: (context, s, _) => MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: 'NOON',
+          theme: buildTheme(false),
+          darkTheme: buildTheme(true),
+          themeMode: s.themeMode == 'light'
+              ? ThemeMode.light
+              : (s.themeMode == 'system' ? ThemeMode.system : ThemeMode.dark),
+          builder: (c, child) =>
+              Directionality(textDirection: TextDirection.rtl, child: child!),
+          home: const HomePage(),
         ),
       );
 }
 
 int _min(String t) {
-  final p = t.split(':');
-  if (p.length < 2) return 0;
-  return (int.tryParse(p[0]) ?? 0) * 60 + (int.tryParse(p[1]) ?? 0);
+  final m = timeToMinutes(t);
+  return m < 0 ? 0 : m;
 }
 
 class HomePage extends StatefulWidget {
@@ -163,13 +95,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
+  void _openSettings() {
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+  }
+
   String _status() {
     if (_loading) return 'جاري التحديث…';
     if (_schedule == null) return _failed ? 'تعذر تحميل الجدول' : '';
+    if (_failed) {
+      return ScheduleService.lastError ??
+          'بدون إنترنت · النسخة المحفوظة v${_schedule!.version}';
+    }
     return 'محدّث · النسخة v${_schedule!.version}';
   }
 
-  Widget _header() => Padding(
+  Widget _header(NoonColors c) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
         child: Row(
           children: [
@@ -178,51 +119,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ShaderMask(
-                    shaderCallback: (r) => const LinearGradient(
-                      colors: [kGold, kPurple, kTeal],
+                    shaderCallback: (r) => LinearGradient(
+                      colors: [c.gold, c.purple, c.teal],
                     ).createShader(r),
                     child: const Text(
                       'NOON',
                       style: TextStyle(
-                        fontSize: 40,
+                        fontSize: 36,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 4,
                         color: Colors.white,
                       ),
                     ),
                   ),
-                  Text(
-                    _status(),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withOpacity(0.6),
-                    ),
-                  ),
+                  Text(_status(),
+                      style: TextStyle(fontSize: 12, color: c.muted)),
                 ],
               ),
             ),
+            IconBtn(
+                icon: Icons.settings, color: c.purple, onTap: _openSettings),
+            const SizedBox(width: 8),
             const BellButton(),
             const SizedBox(width: 8),
-            GestureDetector(
-              onTap: _refresh,
-              child: Glass(
-                radius: 20,
-                padding: const EdgeInsets.all(12),
-                child: _loading
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: kGold),
-                      )
-                    : const Icon(Icons.refresh, color: kGold),
-              ),
-            ),
+            IconBtn(
+                icon: Icons.refresh,
+                color: c.gold,
+                busy: _loading,
+                onTap: _refresh),
           ],
         ),
       );
 
-  Widget _dayChips() {
+  Widget _dayChips(NoonColors c) {
     final today = DateTime.now().weekday % 7;
     return SizedBox(
       height: 54,
@@ -240,25 +169,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               padding: const EdgeInsets.symmetric(horizontal: 18),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                gradient: sel
-                    ? const LinearGradient(colors: [kGold, kPurple])
-                    : null,
-                color: sel ? null : Colors.white.withOpacity(0.08),
+                gradient:
+                    sel ? LinearGradient(colors: [c.gold, c.purple]) : null,
+                color: sel ? null : c.fill,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: sel
                       ? Colors.transparent
-                      : (i == today ? kTeal : Colors.white.withOpacity(0.18)),
+                      : (i == today ? c.teal : c.border),
                 ),
                 boxShadow: sel
-                    ? [BoxShadow(color: kGold.withOpacity(0.4), blurRadius: 14)]
+                    ? [
+                        BoxShadow(
+                            color: c.gold.withOpacity(0.4), blurRadius: 14)
+                      ]
                     : null,
               ),
               child: Text(
                 dayNames[i],
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
-                  color: sel ? kBg1 : Colors.white,
+                  color: sel ? c.onAccent : c.text,
                 ),
               ),
             ),
@@ -268,28 +199,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _msg(String t) => Padding(
+  Widget _msg(NoonColors c, String t) => Padding(
         padding: const EdgeInsets.only(top: 40),
         child: Glass(
           padding: const EdgeInsets.all(24),
           child: Text(
             t,
             textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white.withOpacity(0.8)),
+            style: TextStyle(color: c.muted),
           ),
         ),
       );
 
-  List<Widget> _items() {
+  List<Widget> _items(NoonColors c) {
     if (_schedule == null) {
       return [
-        _msg(_loading
-            ? 'جاري تحميل الجدول…'
-            : 'ما قدرت أحمّل الجدول. تأكد من الإنترنت واسحب للتحديث.')
+        _msg(
+            c,
+            _loading
+                ? 'جاري تحميل الجدول…'
+                : 'ما قدرت أحمّل الجدول. تأكد من الإنترنت واسحب للتحديث.')
       ];
     }
     final lessons = _schedule!.week[dayKeys[_day]] ?? <Lesson>[];
-    if (lessons.isEmpty) return [_msg('ما في دروس ${dayNames[_day]} 🌤️')];
+    if (lessons.isEmpty) return [_msg(c, 'ما في دروس ${dayNames[_day]} 🌤️')];
 
     final now = DateTime.now();
     final nowMin = now.hour * 60 + now.minute;
@@ -300,7 +233,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
         child: Text(
           '${dayNames[_day]} · ${lessons.length} دروس',
-          style: TextStyle(color: Colors.white.withOpacity(0.7)),
+          style: TextStyle(color: c.muted),
         ),
       ),
       for (int i = 0; i < lessons.length; i++)
@@ -317,42 +250,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final c = NoonColors.of(context);
     return Scaffold(
-      body: Stack(
-        children: [
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [kBg1, kBg2],
-              ),
-            ),
-          ),
-          const _Glow(top: -80, right: -60, size: 260, color: kGold),
-          const _Glow(top: 300, left: -120, size: 300, color: kPurple),
-          const _Glow(bottom: -100, right: -40, size: 240, color: kTeal),
-          SafeArea(
-            child: Column(
-              children: [
-                _header(),
-                _dayChips(),
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: _refresh,
-                    color: kGold,
-                    backgroundColor: kBg2,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      children: _items(),
-                    ),
+      body: NoonBackground(
+        child: SafeArea(
+          child: Column(
+            children: [
+              _header(c),
+              _dayChips(c),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: _refresh,
+                  color: c.gold,
+                  backgroundColor: c.bg2,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    children: _items(c),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -371,14 +291,16 @@ class LessonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = [kGold, kPurple, kTeal][index % 3];
+    final c = NoonColors.of(context);
+    final color = [c.gold, c.purple, c.teal][index % 3];
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: Duration(milliseconds: 350 + index * 90),
       curve: Curves.easeOutCubic,
-      builder: (c, v, child) => Opacity(
+      builder: (ctx, v, child) => Opacity(
         opacity: v,
-        child: Transform.translate(offset: Offset(0, 24 * (1 - v)), child: child),
+        child:
+            Transform.translate(offset: Offset(0, 24 * (1 - v)), child: child),
       ),
       child: Padding(
         padding: const EdgeInsets.only(bottom: 12),
@@ -417,13 +339,13 @@ class LessonCard extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 3),
                               decoration: BoxDecoration(
-                                color: kTeal.withOpacity(0.2),
+                                color: c.teal.withOpacity(0.2),
                                 borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: kTeal),
+                                border: Border.all(color: c.teal),
                               ),
-                              child: const Text(
+                              child: Text(
                                 'الآن',
-                                style: TextStyle(fontSize: 12, color: kTeal),
+                                style: TextStyle(fontSize: 12, color: c.teal),
                               ),
                             ),
                         ],
