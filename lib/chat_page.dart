@@ -7,6 +7,7 @@ import 'chat_store.dart';
 import 'data.dart';
 import 'md.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 class ChatPage extends StatefulWidget {
   final Schedule? schedule;
@@ -24,6 +25,7 @@ class _ChatPageState extends State<ChatPage> {
   ChatCanceller? _cx;
   bool _busy = false;
   bool _loaded = false;
+  bool _inputHover = false;
   String? _error;
   String? _subject;
   String _hint = '';
@@ -31,16 +33,22 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    _focus.addListener(_onFocus);
     _init();
   }
 
   @override
   void dispose() {
     _cx?.cancel();
+    _focus.removeListener(_onFocus);
     _ctl.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _onFocus() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _init() async {
@@ -132,6 +140,7 @@ class _ChatPageState extends State<ChatPage> {
     _ctl.text = sub == null ? '$prefix: ' : '$prefix في $sub: ';
     _ctl.selection = TextSelection.collapsed(offset: _ctl.text.length);
     _focus.requestFocus();
+    setState(() {});
   }
 
   // ---------- الإرسال ----------
@@ -213,7 +222,7 @@ class _ChatPageState extends State<ChatPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       final max = _scroll.position.maxScrollExtent;
-      if (jump || max - _scroll.offset < 220) _scroll.jumpTo(max);
+      if (jump || max - _scroll.offset < 260) _scroll.jumpTo(max);
     });
   }
 
@@ -315,7 +324,9 @@ class _ChatPageState extends State<ChatPage> {
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (_, i) {
               final sel = subs[i] == _subject;
-              return GestureDetector(
+              return Pressable(
+                hoverScale: 1.04,
+                pressedScale: 0.95,
                 onTap: () => setState(() => _subject = sel ? null : subs[i]),
                 child: _chip(c, subs[i], sel),
               );
@@ -333,130 +344,126 @@ class _ChatPageState extends State<ChatPage> {
     if (_msgs.isEmpty) return _empty(c);
     return ListView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
       itemCount: _msgs.length,
-      itemBuilder: (_, i) => _bubble(c, _msgs[i], i == _msgs.length - 1),
+      itemBuilder: (_, i) => _message(c, _msgs[i], i == _msgs.length - 1),
     );
   }
 
   Widget _empty(NoonColors c) => Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Glass(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.auto_awesome, color: c.gold, size: 34),
-                const SizedBox(height: 10),
-                const Text('أهلاً! أنا مساعد NOON',
-                    style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Text(
-                  'اسألني عن دروسك: شرح، اختبار، تلخيص، أو تقسيم وقت الدراسة. '
-                  'الأجوبة بتجي بتنسيق منظم وجداول.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: c.muted, height: 1.5),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'الخدمة مجانية وممكن تحفظ الأسئلة عند مزوّدين خارجيين، '
-                  'فلا ترسل معلومات خاصة. وراجع الأجوبة مع كتابك.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: c.gold, height: 1.5),
-                ),
-              ],
-            ),
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.auto_awesome, color: c.gold, size: 40),
+              const SizedBox(height: 14),
+              const Text('أهلاً! أنا مساعد NOON',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              Text(
+                'اسألني عن دروسك: شرح، اختبار، تلخيص، حل مسائل بمعادلات، '
+                'أو تقسيم وقت الدراسة.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: c.muted, height: 1.6),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'الخدمة مجانية وممكن تحفظ الأسئلة عند مزوّدين خارجيين، '
+                'فلا ترسل معلومات خاصة. وراجع الأجوبة مع كتابك.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: c.gold, height: 1.6),
+              ),
+            ],
           ),
         ),
       );
 
-  Widget _bubble(NoonColors c, ChatMsg m, bool last) {
-    final user = m.role == 'user';
-    final w = MediaQuery.of(context).size.width;
-    final Widget inner;
-    if (user) {
-      inner = Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(colors: [c.gold, c.purple]),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Text(
-          m.content,
-          style: TextStyle(
-            color: c.onAccent,
-            fontSize: 15,
-            height: 1.45,
-            fontWeight: FontWeight.w600,
+  Widget _message(NoonColors c, ChatMsg m, bool last) {
+    if (m.role == 'user') {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(2, 22, 2, 10),
+        child: Container(
+          padding: const EdgeInsetsDirectional.only(start: 12),
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+                start: BorderSide(color: c.gold, width: 3)),
+          ),
+          child: Text(
+            m.content,
+            style: TextStyle(
+              fontSize: 16,
+              height: 1.55,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
           ),
         ),
       );
-    } else {
-      final streaming = _busy && last;
-      final typing = streaming && m.content.isEmpty;
-      inner = Glass(
-        radius: 18,
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (typing)
-              Padding(
+    }
+    final streaming = _busy && last;
+    final typing = streaming && m.content.isEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 8, 2, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 14, color: c.gold),
+              const SizedBox(width: 6),
+              Text('NOON',
+                  style: TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 2,
+                    fontWeight: FontWeight.w700,
+                    color: c.muted,
+                  )),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (typing)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: TypingDots(color: c.gold),
+            )
+          else
+            MarkdownView(m.content, fontSize: 16),
+          if (!streaming && m.content.isNotEmpty)
+            Pressable(
+              onTap: () => _copy(m.content),
+              child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: c.gold),
-                ),
-              )
-            else
-              MarkdownView(m.content),
-            if (!streaming && m.content.isNotEmpty)
-              GestureDetector(
-                onTap: () => _copy(m.content),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2, bottom: 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.copy, size: 14, color: c.muted),
-                      const SizedBox(width: 4),
-                      Text('نسخ',
-                          style: TextStyle(fontSize: 11, color: c.muted)),
-                    ],
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.copy_rounded, size: 14, color: c.muted),
+                    const SizedBox(width: 5),
+                    Text('نسخ',
+                        style: TextStyle(fontSize: 11, color: c.muted)),
+                  ],
                 ),
               ),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Align(
-        alignment:
-            user ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: w * (user ? 0.86 : 0.94)),
-          child: inner,
-        ),
+            ),
+        ],
       ),
     );
   }
 
   Widget _errorBar(NoonColors c) => Padding(
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
-        child: Glass(
-          radius: 14,
-          padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+        child: Container(
+          padding: const EdgeInsetsDirectional.only(start: 12),
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+                start: BorderSide(color: c.gold, width: 3)),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(_error!, style: TextStyle(color: c.gold, fontSize: 13)),
               const SizedBox(height: 8),
-              GestureDetector(
+              Pressable(
                 onTap: _retry,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -485,11 +492,16 @@ class _ChatPageState extends State<ChatPage> {
     ];
     return Column(
       children: [
-        if (_hint.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(_hint, style: TextStyle(fontSize: 12, color: c.gold)),
-          ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          child: _hint.isEmpty
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(_hint,
+                      style: TextStyle(fontSize: 12, color: c.gold)),
+                ),
+        ),
         SizedBox(
           height: 46,
           child: ListView.separated(
@@ -497,9 +509,12 @@ class _ChatPageState extends State<ChatPage> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             itemCount: items.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) => Opacity(
-              opacity: _busy ? 0.5 : 1,
-              child: GestureDetector(
+            itemBuilder: (_, i) => AnimatedOpacity(
+              duration: const Duration(milliseconds: 200),
+              opacity: _busy ? 0.45 : 1,
+              child: Pressable(
+                hoverScale: 1.05,
+                pressedScale: 0.94,
                 onTap: () => _quick(items[i].$1),
                 child: _chip(c, items[i].$2, false),
               ),
@@ -510,45 +525,111 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _inputBar(NoonColors c) => Padding(
-        padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Glass(
-                radius: 22,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: TextField(
-                  controller: _ctl,
-                  focusNode: _focus,
-                  minLines: 1,
-                  maxLines: 5,
-                  style: TextStyle(color: c.text),
-                  decoration: InputDecoration(
-                    hintText: 'اكتب سؤالك…',
-                    hintStyle: TextStyle(color: c.muted),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: _busy ? () => _cx?.cancel() : () => _send(_ctl.text),
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(colors: [c.gold, c.purple]),
-                ),
-                child: Icon(_busy ? Icons.stop : Icons.send, color: c.onAccent),
-              ),
-            ),
-          ],
+  Widget _sendButton(NoonColors c, bool canSend) {
+    final enabled = _busy || canSend;
+    return Pressable(
+      hoverScale: 1.08,
+      pressedScale: 0.88,
+      onTap: enabled
+          ? (_busy ? () => _cx?.cancel() : () => _send(_ctl.text))
+          : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            colors: enabled ? [c.gold, c.purple] : [c.border, c.border],
+          ),
+          boxShadow: enabled
+              ? [BoxShadow(color: c.gold.withOpacity(0.45), blurRadius: 14)]
+              : const <BoxShadow>[],
         ),
-      );
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          transitionBuilder: (w, a) => ScaleTransition(
+            scale: a,
+            child: FadeTransition(opacity: a, child: w),
+          ),
+          child: Icon(
+            _busy ? Icons.stop_rounded : Icons.arrow_upward_rounded,
+            key: ValueKey<bool>(_busy),
+            color: enabled ? c.onAccent : c.muted,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _inputBar(NoonColors c) {
+    final active = _focus.hasFocus || _inputHover;
+    final canSend = _ctl.text.trim().isNotEmpty;
+    final bg = c.dark ? const Color(0xFF2B1D47) : Colors.white;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _inputHover = true),
+        onExit: (_) => setState(() => _inputHover = false),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.all(1.6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            gradient: LinearGradient(
+              colors: active
+                  ? [c.gold, c.purple, c.teal]
+                  : [c.border, c.border, c.border],
+            ),
+            boxShadow: active
+                ? [BoxShadow(color: c.purple.withOpacity(0.4), blurRadius: 22)]
+                : const <BoxShadow>[],
+          ),
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 6, 4),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(26.4),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ctl,
+                      focusNode: _focus,
+                      minLines: 1,
+                      maxLines: 6,
+                      cursorColor: c.gold,
+                      onChanged: (_) => setState(() {}),
+                      style: TextStyle(color: c.text, fontSize: 16),
+                      decoration: InputDecoration(
+                        hintText: 'اكتب سؤالك…',
+                        hintStyle: TextStyle(color: c.muted),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: _sendButton(c, canSend),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

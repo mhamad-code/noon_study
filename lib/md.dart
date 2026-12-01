@@ -1,12 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart' show Math, MathStyle;
 import 'theme.dart';
 
-enum MdKind { heading, paragraph, bullet, numbered, quote, code, rule, table }
+enum MdKind {
+  heading,
+  paragraph,
+  bullet,
+  numbered,
+  quote,
+  code,
+  rule,
+  table,
+  math,
+}
 
 class MdBlock {
   final MdKind kind;
   final String text;
-  final int level;
+  final int level; // عنوان: المستوى، رقمية: الرقم، معادلة: 1 كاملة / 0 ناقصة
   final String lang;
   final List<List<String>> rows;
   final List<String> aligns;
@@ -80,6 +91,48 @@ List<MdBlock> parseMarkdown(String src) {
       continue;
     }
 
+    // معادلة مستقلة: $$ ... $$ أو \[ ... \]
+    if (t.startsWith(r'$$') || t.startsWith(r'\[')) {
+      final dollar = t.startsWith(r'$$');
+      final open = dollar ? r'$$' : r'\[';
+      final close = dollar ? r'$$' : r'\]';
+      final first = t.substring(open.length);
+      final ci = first.indexOf(close);
+      if (ci >= 0) {
+        if (first.substring(ci + close.length).trim().isEmpty) {
+          flush();
+          out.add(MdBlock(MdKind.math,
+              text: first.substring(0, ci).trim(), level: 1));
+          i++;
+          continue;
+        }
+        // في نص بعد الإغلاق: بتنعرض داخل الفقرة
+      } else {
+        flush();
+        final buf = <String>[];
+        if (first.trim().isNotEmpty) buf.add(first.trim());
+        var j = i + 1;
+        var closed = false;
+        while (j < lines.length) {
+          final ln = lines[j];
+          final k = ln.indexOf(close);
+          if (k >= 0) {
+            final before = ln.substring(0, k).trim();
+            if (before.isNotEmpty) buf.add(before);
+            closed = true;
+            j++;
+            break;
+          }
+          buf.add(ln.trim());
+          j++;
+        }
+        out.add(MdBlock(MdKind.math,
+            text: buf.join('\n'), level: closed ? 1 : 0));
+        i = j;
+        continue;
+      }
+    }
+
     if (t.contains('|') && i + 1 < lines.length && _isSeparator(lines[i + 1])) {
       flush();
       final header = _splitRow(t);
@@ -147,9 +200,50 @@ List<MdBlock> parseMarkdown(String src) {
 }
 
 final RegExp _inlineRe = RegExp(
-    r'(`[^`\n]+`)|(\*\*[^*\n]+?\*\*)|(__[^_\n]+?__)|(~~[^~\n]+?~~)|(\[[^\]\n]+\]\([^)\n]+\))|(\*[^*\s][^*\n]*?\*)');
+  r'(`[^`\n]+`)' // 1 كود
+  r'|(\$\$[^$\n]+?\$\$)' // 2 معادلة $$..$$ داخل السطر
+  r'|(\\\([^\n]+?\\\))' // 3 معادلة \( .. \)
+  r'|(\$[^\s$](?:[^$\n]*?[^\s$])?\$)' // 4 معادلة $..$
+  r'|(\*\*[^*\n]+?\*\*)' // 5 عريض
+  r'|(__[^_\n]+?__)' // 6 عريض
+  r'|(~~[^~\n]+?~~)' // 7 مشطوب
+  r'|(\[[^\]\n]+\]\([^)\n]+\))' // 8 رابط
+  r'|(\*[^*\s][^*\n]*?\*)' // 9 مائل
+  r'|((?:[A-Za-z0-9]+|\([^()\n]{1,24}\))\^(?:\{[^}\n]+\}|-?[A-Za-z0-9]+))', // 10 x^2
+);
 
-/// تنسيق داخل السطر: عريض، مائل، كود، مشطوب، روابط
+Widget _texError(String tex, NoonColors c, TextStyle base) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Text(
+        tex,
+        style: base.copyWith(
+          fontFamily: 'monospace',
+          color: c.gold,
+          fontSize: (base.fontSize ?? 15) - 1,
+        ),
+      ),
+    );
+
+InlineSpan _inlineMath(String tex, TextStyle base, NoonColors c) {
+  final fs = (base.fontSize ?? 15) * 1.1;
+  return WidgetSpan(
+    alignment: PlaceholderAlignment.middle,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 3),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Math.tex(
+          tex.trim(),
+          mathStyle: MathStyle.text,
+          textStyle: TextStyle(fontSize: fs, color: base.color ?? c.text),
+          onErrorFallback: (err) => _texError(tex, c, base),
+        ),
+      ),
+    ),
+  );
+}
+
+/// تنسيق داخل السطر: عريض، مائل، كود، مشطوب، روابط، ومعادلات
 List<InlineSpan> inlineSpans(String s, TextStyle base, NoonColors c,
     [int depth = 0]) {
   if (depth > 3) return [TextSpan(text: s, style: base)];
@@ -170,21 +264,27 @@ List<InlineSpan> inlineSpans(String s, TextStyle base, NoonColors c,
         ),
       ));
     } else if (m.group(2) != null || m.group(3) != null) {
+      out.add(_inlineMath(tok.substring(2, tok.length - 2), base, c));
+    } else if (m.group(4) != null) {
+      out.add(_inlineMath(tok.substring(1, tok.length - 1), base, c));
+    } else if (m.group(5) != null || m.group(6) != null) {
       out.addAll(inlineSpans(tok.substring(2, tok.length - 2),
           base.copyWith(fontWeight: FontWeight.w700), c, depth + 1));
-    } else if (m.group(4) != null) {
+    } else if (m.group(7) != null) {
       out.addAll(inlineSpans(tok.substring(2, tok.length - 2),
           base.copyWith(decoration: TextDecoration.lineThrough), c, depth + 1));
-    } else if (m.group(5) != null) {
+    } else if (m.group(8) != null) {
       final label = tok.substring(1, tok.indexOf(']'));
       out.add(TextSpan(
         text: label,
         style: base.copyWith(
             color: c.teal, decoration: TextDecoration.underline),
       ));
-    } else {
+    } else if (m.group(9) != null) {
       out.addAll(inlineSpans(tok.substring(1, tok.length - 1),
           base.copyWith(fontStyle: FontStyle.italic), c, depth + 1));
+    } else {
+      out.add(_inlineMath(tok, base, c));
     }
     pos = m.end;
   }
@@ -202,7 +302,7 @@ class MarkdownView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = NoonColors.of(context);
-    final base = TextStyle(fontSize: fontSize, height: 1.55, color: c.text);
+    final base = TextStyle(fontSize: fontSize, height: 1.6, color: c.text);
     final blocks = parseMarkdown(data);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -217,35 +317,73 @@ Widget _buildBlock(MdBlock b, NoonColors c, TextStyle base) {
   if (b.kind == MdKind.numbered) return _numbered(b, c, base);
   if (b.kind == MdKind.quote) return _quote(b, c, base);
   if (b.kind == MdKind.code) return _code(b, c, base);
+  if (b.kind == MdKind.math) return _mathBlock(b, c, base);
   if (b.kind == MdKind.rule) {
     return Container(
       height: 1,
-      margin: const EdgeInsets.symmetric(vertical: 8),
+      margin: const EdgeInsets.symmetric(vertical: 10),
       color: c.border,
     );
   }
   if (b.kind == MdKind.table) return _table(b, c, base);
   return Padding(
-    padding: const EdgeInsets.only(bottom: 6),
+    padding: const EdgeInsets.only(bottom: 8),
     child: Text.rich(TextSpan(children: inlineSpans(b.text, base, c))),
   );
 }
 
+Widget _mathBlock(MdBlock b, NoonColors c, TextStyle base) {
+  final fs = (base.fontSize ?? 15) + 4;
+  if (b.level == 0) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: _texError(b.text, c, base.copyWith(color: c.muted)),
+    );
+  }
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 14),
+    child: LayoutBuilder(
+      builder: (ctx, cons) {
+        final minW = cons.maxWidth.isFinite ? cons.maxWidth : 0.0;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: minW),
+            child: Center(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Math.tex(
+                  b.text,
+                  mathStyle: MathStyle.display,
+                  textStyle: TextStyle(fontSize: fs, color: c.text),
+                  onErrorFallback: (err) => _texError(b.text, c, base),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
 Widget _heading(MdBlock b, NoonColors c, TextStyle base) {
-  final extra = b.level == 1 ? 5.0 : (b.level == 2 ? 3.0 : (b.level == 3 ? 1.5 : 0.0));
+  final extra =
+      b.level == 1 ? 5.0 : (b.level == 2 ? 3.0 : (b.level == 3 ? 1.5 : 0.0));
   final st = base.copyWith(
-    fontSize: base.fontSize! + extra,
+    fontSize: (base.fontSize ?? 15) + extra,
     fontWeight: FontWeight.w700,
     color: b.level <= 2 ? c.gold : c.text,
   );
   return Padding(
-    padding: const EdgeInsets.only(top: 6, bottom: 4),
+    padding: const EdgeInsets.only(top: 10, bottom: 6),
     child: Text.rich(TextSpan(children: inlineSpans(b.text, st, c))),
   );
 }
 
 Widget _bullet(MdBlock b, NoonColors c, TextStyle base) => Padding(
-      padding: EdgeInsetsDirectional.only(start: 6.0 + 14.0 * b.level, bottom: 3),
+      padding:
+          EdgeInsetsDirectional.only(start: 6.0 + 14.0 * b.level, bottom: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -260,7 +398,7 @@ Widget _bullet(MdBlock b, NoonColors c, TextStyle base) => Padding(
     );
 
 Widget _numbered(MdBlock b, NoonColors c, TextStyle base) => Padding(
-      padding: const EdgeInsetsDirectional.only(start: 6, bottom: 3),
+      padding: const EdgeInsetsDirectional.only(start: 6, bottom: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -279,7 +417,7 @@ Widget _numbered(MdBlock b, NoonColors c, TextStyle base) => Padding(
     );
 
 Widget _quote(MdBlock b, NoonColors c, TextStyle base) => Container(
-      margin: const EdgeInsets.only(bottom: 6),
+      margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsetsDirectional.only(start: 10, top: 4, bottom: 4),
       decoration: BoxDecoration(
         border: BorderDirectional(start: BorderSide(color: c.purple, width: 3)),
@@ -292,7 +430,7 @@ Widget _code(MdBlock b, NoonColors c, TextStyle base) => Directionality(
       textDirection: TextDirection.ltr,
       child: Container(
         width: double.infinity,
-        margin: const EdgeInsets.only(top: 2, bottom: 8),
+        margin: const EdgeInsets.only(top: 2, bottom: 10),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: c.text.withOpacity(0.08),
@@ -304,7 +442,7 @@ Widget _code(MdBlock b, NoonColors c, TextStyle base) => Directionality(
             b.text,
             style: base.copyWith(
               fontFamily: 'monospace',
-              fontSize: base.fontSize! - 1.5,
+              fontSize: (base.fontSize ?? 15) - 1.5,
               height: 1.4,
             ),
           ),
@@ -330,7 +468,7 @@ Widget _table(MdBlock b, NoonColors c, TextStyle base) {
     final w = (mx * 8.5 + 24).clamp(70.0, 210.0);
     widths[i] = FixedColumnWidth(w.toDouble());
   }
-  final cell = base.copyWith(fontSize: base.fontSize! - 1);
+  final cell = base.copyWith(fontSize: (base.fontSize ?? 15) - 1);
   final rows = <TableRow>[];
   for (var ri = 0; ri < b.rows.length; ri++) {
     final r = b.rows[ri];
@@ -358,7 +496,7 @@ Widget _table(MdBlock b, NoonColors c, TextStyle base) {
     ));
   }
   return Padding(
-    padding: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.only(top: 4, bottom: 12),
     child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: ClipRRect(
