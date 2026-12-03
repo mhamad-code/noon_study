@@ -1,0 +1,15 @@
+{
+ "v": 1,
+ "books": [
+  {
+   "subject": "كيمياء",
+   "slug": "chemistry",
+   "file": "chemistry.json",
+   "pages": 202,
+   "units": 8,
+   "sha": "045c66783765113c662597f2305bbe336d9c3867b479c9ad72cdd8023b69f4c7",
+   "bytes": 387159,
+   "built": "2026-12-03"
+  }
+ ]
+}
