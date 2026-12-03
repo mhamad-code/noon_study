@@ -1,0 +1,53 @@
+name: Index books
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".agent/pdf/**"
+      - "tools/index_books.py"
+      - ".github/workflows/index-books.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: index-books
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OCR tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y poppler-utils tesseract-ocr
+
+      - name: Arabic OCR model (best)
+        run: |
+          mkdir -p "$HOME/tessdata"
+          curl -fsSL --retry 3 -o "$HOME/tessdata/ara.traineddata" \
+            https://github.com/tesseract-ocr/tessdata_best/raw/main/ara.traineddata
+          echo "TESSDATA_PREFIX=$HOME/tessdata" >> "$GITHUB_ENV"
+          ls -lh "$HOME/tessdata"
+
+      - name: Build index
+        run: python3 tools/index_books.py
+
+      - name: Commit index
+        run: |
+          git config user.name "noon-bot"
+          git config user.email "noon-bot@users.noreply.github.com"
+          git add .agent/index
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "update book index [skip ci]"
+            git pull --rebase origin main
+            git push
+          fi
