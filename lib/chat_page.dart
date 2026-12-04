@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'book_agent.dart';
+import 'book_store.dart';
+import 'books.dart';
 import 'chat_api.dart';
 import 'chat_context.dart';
 import 'chat_store.dart';
@@ -29,6 +32,16 @@ class _ChatPageState extends State<ChatPage> {
   String? _error;
   String? _subject;
   String _hint = '';
+  String _status = '';
+
+  // كتاب المادة
+  BookIndex? _book;
+  bool _bookOnly = true;
+  bool _bookLoading = false;
+  bool _bookChecked = false;
+  String? _bookError;
+
+  bool get _bookMode => _book != null && _bookOnly;
 
   @override
   void initState() {
@@ -60,6 +73,126 @@ class _ChatPageState extends State<ChatPage> {
       _subject = _currentSubject();
     });
     _scrollDown(jump: true);
+    _loadBook();
+  }
+
+  // ---------- كتاب المادة ----------
+  Future<void> _loadBook() async {
+    final sub = _subject;
+    if (sub == null) {
+      if (mounted) {
+        setState(() {
+          _book = null;
+          _bookChecked = false;
+          _bookError = null;
+          _bookLoading = false;
+        });
+      }
+      return;
+    }
+    setState(() {
+      _bookLoading = true;
+      _bookError = null;
+      _book = null;
+    });
+    final r = await BookStore.load(sub);
+    if (!mounted || _subject != sub) return;
+    setState(() {
+      _bookLoading = false;
+      _bookChecked = true;
+      _book = r.book;
+      _bookError = r.error;
+    });
+  }
+
+  void _pickUnit() {
+    final b = _book;
+    if (b == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final c = NoonColors.of(ctx);
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: SafeArea(
+            top: false,
+            child: Glass(
+              padding: const EdgeInsets.all(18),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('اختار الدرس للتلخيص',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: b.units.length,
+                        itemBuilder: (_, i) {
+                          final u = b.units[i];
+                          return Pressable(
+                            hoverScale: 1.02,
+                            pressedScale: 0.97,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _send('لخّص الدرس ${i + 1}: ${u.title}');
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: c.fill,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: c.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 28,
+                                    height: 28,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: LinearGradient(
+                                          colors: [c.gold, c.purple]),
+                                    ),
+                                    child: Text('${i + 1}',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: c.onAccent)),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(u.title,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w600)),
+                                  ),
+                                  Text('ص ${u.from}–${u.to}',
+                                      style: TextStyle(
+                                          fontSize: 12, color: c.muted)),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   // ---------- بيانات الجدول ----------
@@ -109,6 +242,14 @@ class _ChatPageState extends State<ChatPage> {
   void _quick(String kind) {
     if (_busy) return;
     setState(() => _hint = '');
+    if (kind == 'units') {
+      _send('كم درس بالكتاب؟ اعرض الدروس');
+      return;
+    }
+    if (kind == 'sumpick') {
+      _pickUnit();
+      return;
+    }
     if (kind == 'today') {
       _send('اعرض لي دروس اليوم بجدول منظم (المادة، الوقت، الصفحات)، وحدد الدرس الجاري والدرس التالي.');
       return;
@@ -136,7 +277,7 @@ class _ChatPageState extends State<ChatPage> {
     final prefix = kind == 'explain'
         ? 'اشرحلي'
         : (kind == 'summary' ? 'لخّص لي' : 'حلّ لي مسألة');
-    final sub = _subject;
+    final sub = _bookMode ? null : _subject;
     _ctl.text = sub == null ? '$prefix: ' : '$prefix في $sub: ';
     _ctl.selection = TextSelection.collapsed(offset: _ctl.text.length);
     _focus.requestFocus();
@@ -149,9 +290,11 @@ class _ChatPageState extends State<ChatPage> {
     if (t.isEmpty || _busy) return;
     _ctl.clear();
     final cx = ChatCanceller();
+    final book = _bookMode ? _book : null;
     setState(() {
       _error = null;
       _hint = '';
+      _status = '';
       _busy = true;
       _cx = cx;
       _msgs.add(ChatMsg('user', t));
@@ -172,8 +315,20 @@ class _ChatPageState extends State<ChatPage> {
     ];
     final reply = _msgs.last;
 
+    final Stream<String> stream = book != null
+        ? bookRespond(
+            book: book,
+            query: t,
+            history: history.sublist(0, history.length - 1),
+            cx: cx,
+            onStatus: (s) {
+              if (mounted) setState(() => _status = s);
+            },
+          )
+        : chatStream(payload, cx);
+
     try {
-      await for (final chunk in chatStream(payload, cx)) {
+      await for (final chunk in stream) {
         if (!mounted) return;
         setState(() => reply.content += chunk);
         _scrollDown();
@@ -188,6 +343,7 @@ class _ChatPageState extends State<ChatPage> {
       if (mounted) {
         setState(() {
           _busy = false;
+          _status = '';
           if (reply.content.trim().isEmpty) _msgs.remove(reply);
         });
       }
@@ -245,6 +401,7 @@ class _ChatPageState extends State<ChatPage> {
             children: [
               _header(c),
               _subjectChips(c),
+              _bookBadge(c),
               Expanded(child: _body(c)),
               if (_error != null) _errorBar(c),
               _quickActions(c),
@@ -272,7 +429,7 @@ class _ChatPageState extends State<ChatPage> {
                   const Text('مساعد الدراسة',
                       style:
                           TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                  Text('نموذج مجاني · قد يخطئ',
+                  Text(_bookMode ? 'من كتاب المادة فقط' : 'نموذج مجاني · قد يخطئ',
                       style: TextStyle(fontSize: 11, color: c.muted)),
                 ],
               ),
@@ -327,7 +484,10 @@ class _ChatPageState extends State<ChatPage> {
               return Pressable(
                 hoverScale: 1.04,
                 pressedScale: 0.95,
-                onTap: () => setState(() => _subject = sel ? null : subs[i]),
+                onTap: () {
+                  setState(() => _subject = sel ? null : subs[i]);
+                  _loadBook();
+                },
                 child: _chip(c, subs[i], sel),
               );
             },
@@ -335,6 +495,53 @@ class _ChatPageState extends State<ChatPage> {
         ),
       ],
     );
+  }
+
+  Widget _bookBadge(NoonColors c) {
+    final sub = _subject;
+    if (sub == null) return const SizedBox.shrink();
+    Widget line(IconData icon, Color color, String text,
+            {VoidCallback? onTap}) =>
+        Pressable(
+          hoverScale: 1.02,
+          pressedScale: 0.97,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Row(
+              children: [
+                Icon(icon, size: 15, color: color),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(text,
+                      style: TextStyle(fontSize: 12, color: color)),
+                ),
+              ],
+            ),
+          ),
+        );
+    if (_bookLoading) {
+      return line(Icons.downloading_rounded, c.muted, 'جاري تحميل كتاب $sub…');
+    }
+    final b = _book;
+    if (b != null) {
+      return line(
+        _bookOnly ? Icons.menu_book_rounded : Icons.public,
+        _bookOnly ? c.teal : c.muted,
+        _bookOnly
+            ? 'وضع الكتاب: بجاوب من كتاب ${b.subject} فقط (اضغط للتبديل)'
+            : 'وضع عام: الكتاب متوقف مؤقتاً (اضغط للتفعيل)',
+        onTap: () => setState(() => _bookOnly = !_bookOnly),
+      );
+    }
+    if (_bookError != null) {
+      return line(Icons.error_outline, c.gold, _bookError!);
+    }
+    if (_bookChecked) {
+      return line(Icons.info_outline, c.muted,
+          'ما في كتاب لمادة $sub بعد، فبجاوب من معرفتي العامة');
+    }
+    return const SizedBox.shrink();
   }
 
   Widget _body(NoonColors c) {
@@ -362,8 +569,8 @@ class _ChatPageState extends State<ChatPage> {
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
               const SizedBox(height: 10),
               Text(
-                'اسألني عن دروسك: شرح، اختبار، تلخيص، حل مسائل بمعادلات، '
-                'أو تقسيم وقت الدراسة.',
+                'اختار مادة من الأعلى، وإذا إلها كتاب بجاوبك منه فقط: '
+                'أسئلة، حل مسائل، تلخيص دروس، وقائمة الدروس.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: c.muted, height: 1.6),
               ),
@@ -425,7 +632,19 @@ class _ChatPageState extends State<ChatPage> {
           if (typing)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: TypingDots(color: c.gold),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TypingDots(color: c.gold),
+                  if (_status.isNotEmpty) ...[
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(_status,
+                          style: TextStyle(fontSize: 12, color: c.muted)),
+                    ),
+                  ],
+                ],
+              ),
             )
           else
             MarkdownView(m.content, fontSize: 16),
@@ -482,7 +701,7 @@ class _ChatPageState extends State<ChatPage> {
       );
 
   Widget _quickActions(NoonColors c) {
-    const items = <(String, String)>[
+    const general = <(String, String)>[
       ('today', 'شو عندي اليوم؟'),
       ('quiz', 'اختبرني'),
       ('plan', 'قسّم الصفحات'),
@@ -490,6 +709,14 @@ class _ChatPageState extends State<ChatPage> {
       ('summary', 'لخّص'),
       ('solve', 'حل مسألة'),
     ];
+    const bookItems = <(String, String)>[
+      ('units', 'دروس الكتاب'),
+      ('sumpick', 'لخّص درس'),
+      ('explain', 'اشرحلي'),
+      ('summary', 'لخّص'),
+      ('solve', 'حل مسألة'),
+    ];
+    final items = _bookMode ? bookItems : general;
     return Column(
       children: [
         AnimatedSize(
@@ -610,7 +837,8 @@ class _ChatPageState extends State<ChatPage> {
                       onChanged: (_) => setState(() {}),
                       style: TextStyle(color: c.text, fontSize: 16),
                       decoration: InputDecoration(
-                        hintText: 'اكتب سؤالك…',
+                        hintText:
+                            _bookMode ? 'اسأل الكتاب…' : 'اكتب سؤالك…',
                         hintStyle: TextStyle(color: c.muted),
                         border: InputBorder.none,
                         isDense: true,

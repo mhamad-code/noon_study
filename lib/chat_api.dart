@@ -76,7 +76,8 @@ String _full(dynamic j) {
 
 /// بيرسل المحادثة ويرجّع الرد على دفعات (SSE). بيجرب أكتر من عنوان.
 Stream<String> chatStream(
-    List<Map<String, String>> messages, ChatCanceller cx) async* {
+    List<Map<String, String>> messages, ChatCanceller cx,
+    {double temperature = 0.6, int maxTokens = 1500}) async* {
   var lastErr = 'تعذر الاتصال بالخدمة';
   final dead = <String>{};
   for (final a in _attempts) {
@@ -94,8 +95,8 @@ Stream<String> chatStream(
         'model': chatModel,
         'messages': messages,
         'stream': true,
-        'max_tokens': 1500,
-        'temperature': 0.6,
+        'max_tokens': maxTokens,
+        'temperature': temperature,
       });
       final resp = await client.send(req).timeout(const Duration(seconds: 25));
       if (resp.statusCode != 200) {
